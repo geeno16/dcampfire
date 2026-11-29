@@ -1,8 +1,24 @@
+from datetime import datetime
 from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class FieldProblem(BaseModel):
+    field: str
+    message: str
+
+
+class Problem(BaseModel):
+    code: str
+    detail: str | None = None
+    errors: list[FieldProblem] | None = None
+    retry_after: int | None = None
+    attempts_left: int | None = None
+    next_message_at: datetime | None = None
 
 
 class AppError(Exception):
@@ -47,7 +63,7 @@ class ConflictError(AppError):
 
 
 class UnprocessableError(AppError):
-    status_code = status.HTTP_422_UNPROCESSABLE_ENTITY
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
     default_code = "UNPROCESSABLE"
 
 
@@ -81,7 +97,7 @@ async def handle_validation_error(
         for error in exc.errors()
     ]
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
             "code": "VALIDATION_FAILED",
             "detail": None,

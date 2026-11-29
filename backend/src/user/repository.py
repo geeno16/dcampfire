@@ -74,6 +74,9 @@ class UserRepository(Repository[User]):
     async def lock(self, id: int) -> User | None:
         return await self._lock(id=id)
 
+    async def lock_by_email(self, email: str) -> User | None:
+        return await self._lock(email=email)
+
 
 class UserTopicRepository(Repository[UserTopic]):
     model = UserTopic

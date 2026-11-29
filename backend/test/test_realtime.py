@@ -1,5 +1,5 @@
+import asyncio
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, WebSocketDisconnect
@@ -13,6 +13,7 @@ from src.membership.repository import BonfireMemberRepository
 from src.realtime import route as realtime_route
 from src.realtime.hub import (
     ACCOUNT_DELETED_CLOSE_CODE,
+    TRY_AGAIN_LATER_CLOSE_CODE,
     RealtimeHub,
     hub,
 )
@@ -68,6 +69,41 @@ async def test_hub_close_user():
 
     assert socket.closed_with == ACCOUNT_DELETED_CLOSE_CODE
     assert realtime.connections(1) == 0
+
+
+@pytest.mark.asyncio
+async def test_slow_socket_does_not_block_other_recipients():
+    delivered = asyncio.Event()
+
+    class SlowSocket(FakeSocket):
+        async def send_json(
+            self, data: dict, mode: str = "text"
+        ) -> None:
+            await asyncio.Event().wait()
+
+    class ReadySocket(FakeSocket):
+        async def send_json(
+            self, data: dict, mode: str = "text"
+        ) -> None:
+            await super().send_json(data, mode)
+            delivered.set()
+
+    realtime = RealtimeHub(send_timeout=0.2)
+    slow, ready = SlowSocket(), ReadySocket()
+    realtime.connect(1, slow)
+    realtime.connect(2, ready)
+    sending = asyncio.create_task(
+        realtime.send([1, 2], {"type": "ping"})
+    )
+    try:
+        await asyncio.wait_for(delivered.wait(), timeout=0.1)
+        assert not sending.done()
+        await asyncio.wait_for(sending, timeout=0.5)
+        assert realtime.connections(1) == 0
+        assert realtime.connections(2) == 1
+        assert slow.closed_with == TRY_AGAIN_LATER_CLOSE_CODE
+    finally:
+        sending.cancel()
 
 
 @pytest.mark.asyncio
@@ -322,8 +358,9 @@ async def test_authenticate_websocket(
         yield db_session
 
     async def check(headers: dict[str, str]) -> int | None:
-        websocket = SimpleNamespace(headers=headers)
-        return await realtime_route.authenticate(websocket, factory)  # ty: ignore[invalid-argument-type]
+        return await realtime_route.authenticate(
+            headers.get("authorization", ""), factory
+        )
 
     assert (
         await check({"authorization": headers["Authorization"]})
@@ -348,12 +385,8 @@ async def test_authenticate_websocket(
 
 
 def test_websocket_lifecycle(monkeypatch: pytest.MonkeyPatch):
-    async def fake_authenticate(websocket, factory) -> int | None:
-        return (
-            7
-            if websocket.headers.get("authorization") == "Bearer ok"
-            else None
-        )
+    async def fake_authenticate(authorization, factory) -> int | None:
+        return 7 if authorization == "Bearer ok" else None
 
     monkeypatch.setattr(
         realtime_route, "authenticate", fake_authenticate

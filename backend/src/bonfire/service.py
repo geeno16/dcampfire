@@ -101,32 +101,29 @@ class BonfireService:
         self, user: User, bonfire_id: int, data: BonfireUpdateRequest
     ) -> BonfireDetail:
         bonfire = await self.get_for_owner(user, bonfire_id)
-        fields = data.model_fields_set
+        locked = await self.bonfires.lock(bonfire.id)
+        if locked is None:
+            raise NotFoundError("BONFIRE_NOT_FOUND")
 
-        changes: dict = {
-            field: getattr(data, field)
-            for field in ("name", "color", "is_open")
-            if field in fields
-        }
-        if (
-            "album_url" in fields
-            and data.album_url != bonfire.album_url
-        ):
-            changes["album_url"] = data.album_url
-            changes["album_title"] = (
-                await self.albums.resolve(data.album_url)
-                if data.album_url
-                else None
-            )
+        changes = dict(data)
+        changes.pop("topic_ids", None)
+        if "album_url" in data:
+            album_url = data["album_url"]
+            if album_url != locked.album_url:
+                changes["album_title"] = (
+                    await self.albums.resolve(album_url)
+                    if album_url
+                    else None
+                )
 
         if changes:
             await self.bonfires.update(bonfire.id, **changes)
-        if "topic_ids" in fields and data.topic_ids is not None:
-            await self._set_topics(bonfire, data.topic_ids)
+        if "topic_ids" in data:
+            await self._set_topics(locked, data["topic_ids"])
         self.realtime.bonfire_updated(
             await self.member_ids(bonfire.id), bonfire.id
         )
-        return await self.detail(bonfire, user)
+        return await self.detail(locked, user)
 
     async def delete(self, user: User, bonfire_id: int) -> None:
         bonfire = await self.get_for_owner(user, bonfire_id)

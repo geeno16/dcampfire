@@ -1,17 +1,28 @@
-from passlib.context import CryptContext
+from anyio.to_thread import run_sync
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 
-_context = CryptContext(
-    schemes=["argon2"],
-    deprecated="auto",
-    argon2__time_cost=1,
-    argon2__memory_cost=512,
-    argon2__parallelism=1,
+_hasher = PasswordHasher(
+    time_cost=1,
+    memory_cost=512,
+    parallelism=1,
 )
 
 
 def hash_secret(secret: str) -> str:
-    return _context.hash(secret)
+    return _hasher.hash(secret)
 
 
 def verify_secret(secret: str, hashed: str) -> bool:
-    return _context.verify(secret, hashed)
+    try:
+        return _hasher.verify(hashed, secret)
+    except (InvalidHashError, TypeError, VerificationError):
+        return False
+
+
+async def hash_secret_async(secret: str) -> str:
+    return await run_sync(hash_secret, secret)
+
+
+async def verify_secret_async(secret: str, hashed: str) -> bool:
+    return await run_sync(verify_secret, secret, hashed)

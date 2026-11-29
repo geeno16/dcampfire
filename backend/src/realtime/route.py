@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated
 
 from fastapi import (
@@ -18,11 +20,10 @@ realtime_router = APIRouter(tags=["Realtime"])
 
 
 async def authenticate(
-    websocket: WebSocket, factory: async_sessionmaker[AsyncSession]
+    authorization: str,
+    factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
 ) -> int | None:
-    scheme, _, token = websocket.headers.get(
-        "authorization", ""
-    ).partition(" ")
+    scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         return None
     user_id = decode_access_token(token)
@@ -42,7 +43,9 @@ async def realtime(
         async_sessionmaker[AsyncSession], Depends(get_session_factory)
     ],
 ) -> None:
-    user_id = await authenticate(websocket, factory)
+    user_id = await authenticate(
+        websocket.headers.get("authorization", ""), factory
+    )
     if user_id is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return

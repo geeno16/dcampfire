@@ -7,6 +7,7 @@ from src.common.config import (
     ID_MAX,
     MESSAGES_PAGE_DEFAULT,
     MESSAGES_PAGE_MAX,
+    Id,
     IdPath,
 )
 from src.message.dependency import MessageServiceDependency
@@ -16,7 +17,7 @@ from src.message.schema import (
     SendMessageResponse,
 )
 
-CursorQuery = Annotated[int | None, Query(ge=1, le=ID_MAX)]
+CursorQuery = Annotated[Id | None, Query(ge=1, le=ID_MAX)]
 
 message_router = APIRouter(prefix="/bonfires", tags=["Message"])
 

@@ -4,14 +4,16 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import CurrentUserDependency
 from src.common import get_session, register_exception_handlers
+from src.common.hashing import verify_secret
 from src.email_code.repository import EmailCodeRepository
 from src.mailer import sender
 from src.user.repository import UserRepository
+from test.conftest import app_transport
 
 EMAIL = "user@test.com"
 PASSWORD = "password123"
@@ -52,6 +54,15 @@ async def login(
 
 def wrong(code: str) -> str:
     return "000000" if code != "000000" else "111111"
+
+
+def test_reads_existing_passlib_argon2_hash():
+    password_hash = (
+        "$argon2id$v=19$m=512,t=1,p=1$ca71/j8HIKS0lrKWsjaGcA"
+        "$t4INHCERqGTkIGu7Zkhtwr5VfBF8Zs4dt7BzA4fZuHo"
+    )
+    assert verify_secret("legacy-test-password", password_hash)
+    assert not verify_secret("wrong-password", password_hash)
 
 
 @pytest.mark.asyncio
@@ -313,7 +324,7 @@ async def protected_client(
     app.dependency_overrides[get_session] = override_get_session
 
     async with AsyncClient(
-        transport=ASGITransport(app=app),  # ty: ignore[invalid-argument-type]
+        transport=app_transport(app),
         base_url="http://test",
     ) as client:
         yield client

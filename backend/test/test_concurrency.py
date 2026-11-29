@@ -1,22 +1,36 @@
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import UploadFile
+from PIL import Image
 
+from src.auth.schema import VerifyEmailRequest
+from src.auth.service import AuthService
 from src.bonfire.repository import BonfireRepository
-from src.common import session_factory
-from src.common.exception import ConflictError, TooManyRequestsError
+from src.common import get_session, session_factory
+from src.common.exception import (
+    ConflictError,
+    TooManyRequestsError,
+    UnprocessableError,
+)
+from src.common.hashing import hash_secret
+from src.email_code.repository import EmailCodeRepository
 from src.membership.repository import BonfireMemberRepository
 from src.membership.service import MembershipService
 from src.message.repository import MessageRepository
 from src.message.schema import SendMessageRequest
 from src.message.service import MessageService
+from src.user import service as profile_service
 from src.user.repository import UserRepository
 
-CreateUsers = Callable[[int], Awaitable[list[int]]]
+CreateUsers = Callable[..., Awaitable[list[int]]]
 
 
 @pytest.fixture(autouse=True)
@@ -41,7 +55,7 @@ async def committed_users() -> AsyncGenerator[CreateUsers]:
     created: list[int] = []
     prefix = uuid.uuid4().hex[:8]
 
-    async def create(count: int) -> list[int]:
+    async def create(count: int, verified: bool = True) -> list[int]:
         async with session_factory() as session, session.begin():
             repository = UserRepository(session)
             for _ in range(count):
@@ -51,7 +65,7 @@ async def committed_users() -> AsyncGenerator[CreateUsers]:
                     password_hash="unused",
                     nickname=f"race{prefix}{index}",
                     pd_consent_at=datetime.now(UTC),
-                    email_verified=True,
+                    email_verified=verified,
                 )
                 created.append(user.id)
         return created[-count:]
@@ -150,3 +164,75 @@ async def test_concurrent_sends_respect_pause(
     )
 
     assert sorted(results) == ["PAUSE_ACTIVE"] * 2 + ["SENT"]
+
+
+async def try_verify(email: str) -> str:
+    async with session_factory() as session:
+        try:
+            async with session.begin():
+                await AuthService(session).verify_email(
+                    VerifyEmailRequest(email=email, code="000000")
+                )
+        except UnprocessableError as exc:
+            return exc.code
+    return "VERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_wrong_codes_respect_attempt_limit(
+    committed_users: CreateUsers,
+):
+    [user_id] = await committed_users(1, verified=False)
+    async with session_factory() as session, session.begin():
+        [user] = await UserRepository(session).read(id=user_id)
+        email = user.email
+        await EmailCodeRepository(session).create(
+            user_id=user_id,
+            code_hash=hash_secret("123456"),
+            expires_at=datetime.now(UTC) + timedelta(minutes=10),
+        )
+
+    results = await asyncio.gather(
+        *(try_verify(email) for _ in range(8))
+    )
+
+    assert sorted(results) == (
+        ["CODE_ATTEMPTS_EXCEEDED"] * 3 + ["CODE_INVALID"] * 5
+    )
+
+
+@pytest.mark.asyncio
+async def test_avatar_replacements_are_atomic(
+    committed_users: CreateUsers,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    monkeypatch.setattr(profile_service, "AVATAR_DIR", tmp_path)
+    [user_id] = await committed_users(1)
+    open_session = asynccontextmanager(get_session)
+
+    async def replace(color: str, *, fail: bool = False) -> None:
+        with BytesIO() as image:
+            Image.new("RGB", (12, 12), color).save(image, format="PNG")
+            image.seek(0)
+            async with open_session() as session:
+                [user] = await UserRepository(session).read(id=user_id)
+                service = profile_service.ProfileService(session)
+                await service.upload_avatar(user, UploadFile(image))
+                if fail:
+                    raise RuntimeError("force rollback")
+
+    await asyncio.gather(replace("red"), replace("blue"))
+    async with session_factory() as session:
+        [user] = await UserRepository(session).read(id=user_id)
+        assert user.avatar_path is not None
+        current = tmp_path / user.avatar_path
+    assert list(tmp_path.iterdir()) == [current]
+
+    with pytest.raises(RuntimeError, match="force rollback"):
+        await replace("green", fail=True)
+
+    assert list(tmp_path.iterdir()) == [current]
+    async with session_factory() as session:
+        [user] = await UserRepository(session).read(id=user_id)
+        assert user.avatar_path == current.name

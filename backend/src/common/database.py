@@ -1,6 +1,7 @@
 import logging
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from importlib import import_module
 from typing import Annotated
 
 from fastapi import Depends
@@ -25,6 +26,7 @@ session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
 
 
 _AFTER_COMMIT = "after_commit"
+_AFTER_ROLLBACK = "after_rollback"
 
 logger = logging.getLogger(__name__)
 
@@ -35,22 +37,38 @@ def on_commit(
     session.info.setdefault(_AFTER_COMMIT, []).append(callback)
 
 
-def discard_after_commit(session: AsyncSession) -> None:
-    session.info.pop(_AFTER_COMMIT, None)
+def on_rollback(
+    session: AsyncSession, callback: Callable[[], Awaitable[None]]
+) -> None:
+    session.info.setdefault(_AFTER_ROLLBACK, []).append(callback)
 
 
 async def run_after_commit(session: AsyncSession) -> None:
-    for callback in session.info.pop(_AFTER_COMMIT, []):
+    session.info.pop(_AFTER_ROLLBACK, None)
+    await _run_callbacks(session, _AFTER_COMMIT)
+
+
+async def run_after_rollback(session: AsyncSession) -> None:
+    session.info.pop(_AFTER_COMMIT, None)
+    await _run_callbacks(session, _AFTER_ROLLBACK)
+
+
+async def _run_callbacks(session: AsyncSession, event: str) -> None:
+    for callback in session.info.pop(event, []):
         try:
             await callback()
         except Exception:
-            logger.exception("After-commit callback failed")
+            logger.exception("Database callback failed after %s", event)
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     async with session_factory() as session:
-        async with session.begin():
-            yield session
+        try:
+            async with session.begin():
+                yield session
+        except BaseException:
+            await run_after_rollback(session)
+            raise
         await run_after_commit(session)
 
 
@@ -96,7 +114,7 @@ async def create_database_if_not_exists() -> None:
 
 
 async def create_tables() -> None:
-    import src.common.model  # noqa: F401
+    import_module("src.common.model")
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

@@ -1,28 +1,29 @@
-import asyncio
 from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
-    Generator,
 )
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
 )
+from starlette.types import Message, Receive, Scope
 
 from src import app
 from src.auth.token import create_access_token
 from src.common import (
     create_tables,
-    discard_after_commit,
     engine,
     get_session,
     run_after_commit,
+    run_after_rollback,
 )
 from src.mailer import sender
 from src.realtime.hub import hub
@@ -33,17 +34,27 @@ USER_EMAIL = "me@test.com"
 USER_PASSWORD = "password123"
 
 
-@pytest.fixture(scope="session")
-def event_loop() -> Generator[asyncio.AbstractEventLoop]:
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+def app_transport(app: FastAPI) -> ASGITransport:
+    async def dispatch(
+        scope: Scope,
+        receive: Receive,
+        send: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
+        async def send_message(message: Message) -> None:
+            await send(dict(message))
+
+        await app(scope, receive, send_message)
+
+    return ASGITransport(app=dispatch)
 
 
 @pytest_asyncio.fixture(scope="session", autouse=True)
-async def setup_tables() -> None:
+async def setup_tables() -> AsyncGenerator[None]:
     await create_tables()
-    await engine.dispose()
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 @pytest_asyncio.fixture
@@ -73,15 +84,15 @@ async def async_client(
     async def override_get_session() -> AsyncGenerator[AsyncSession]:
         try:
             yield db_session
-        except Exception:
-            discard_after_commit(db_session)
+        except BaseException:
+            await run_after_rollback(db_session)
             raise
         await run_after_commit(db_session)
 
     app.dependency_overrides[get_session] = override_get_session
 
     async with AsyncClient(
-        transport=ASGITransport(app=app),  # ty: ignore[invalid-argument-type]
+        transport=app_transport(app),
         base_url="http://test",
     ) as client:
         yield client

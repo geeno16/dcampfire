@@ -25,7 +25,10 @@ from src.common.exception import (
     UnauthorizedError,
     UnprocessableError,
 )
-from src.common.hashing import hash_secret, verify_secret
+from src.common.hashing import (
+    hash_secret_async,
+    verify_secret_async,
+)
 from src.email_code.model import EmailCode
 from src.email_code.repository import EmailCodeRepository
 from src.mailer import sender
@@ -46,8 +49,8 @@ class AuthService:
         self.profiles = ProfileService(session)
 
     async def register(self, data: RegisterRequest) -> RegisterResponse:
-        user = await self._find_user(data.email)
-        password_hash = hash_secret(data.password)
+        user = await self.users.lock_by_email(data.email)
+        password_hash = await hash_secret_async(data.password)
         now = datetime.now(UTC)
 
         if user is None:
@@ -74,7 +77,7 @@ class AuthService:
     async def verify_email(
         self, data: VerifyEmailRequest
     ) -> AuthResponse:
-        user = await self._find_user(data.email)
+        user = await self.users.lock_by_email(data.email)
         code = None
         if user is not None and not user.email_verified:
             code = await self._find_code(user)
@@ -86,7 +89,7 @@ class AuthService:
         if code.attempts >= EMAIL_CODE_MAX_ATTEMPTS:
             raise UnprocessableError("CODE_ATTEMPTS_EXCEEDED")
 
-        if not verify_secret(data.code, code.code_hash):
+        if not await verify_secret_async(data.code, code.code_hash):
             attempts = code.attempts + 1
             await self.codes.update(code.id, attempts=attempts)
             await self.session.commit()
@@ -100,7 +103,7 @@ class AuthService:
         return await self._auth_response(user)
 
     async def resend_code(self, data: ResendCodeRequest) -> None:
-        user = await self._find_user(data.email)
+        user = await self.users.lock_by_email(data.email)
         if user is None or user.email_verified:
             return
 
@@ -109,7 +112,7 @@ class AuthService:
 
     async def login(self, data: LoginRequest) -> AuthResponse:
         user = await self._find_user(data.email)
-        if user is None or not verify_secret(
+        if user is None or not await verify_secret_async(
             data.password, user.password_hash
         ):
             raise UnauthorizedError("INVALID_CREDENTIALS")
@@ -144,7 +147,7 @@ class AuthService:
         code = _generate_code()
         now = datetime.now(UTC)
         values = {
-            "code_hash": hash_secret(code),
+            "code_hash": await hash_secret_async(code),
             "attempts": 0,
             "sent_at": now,
             "expires_at": now + EMAIL_CODE_TTL,

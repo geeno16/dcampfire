@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Path as PathParam
+from pydantic import Field
 
 
 def _int(name: str, default: int) -> int:
@@ -33,6 +34,7 @@ MESSAGES_PAGE_DEFAULT = 50
 MESSAGES_PAGE_MAX = 100
 
 AVATAR_MAX_BYTES = _int("AVATAR_MAX_BYTES", 5 * 1024 * 1024)
+AVATAR_MAX_PIXELS = 20_000_000
 MEDIA_ROOT = Path(
     os.getenv(
         "MEDIA_ROOT", str(Path(__file__).resolve().parents[2] / "media")
@@ -61,4 +63,8 @@ ALBUM_TITLE_MAX_LENGTH = 512
 ALBUM_URL_MAX_LENGTH = 2048
 
 ID_MAX = 2**63 - 1
-IdPath = Annotated[int, PathParam(ge=1, le=ID_MAX)]
+_INT64 = {"format": "int64"}
+Id = Annotated[int, Field(json_schema_extra=_INT64)]
+IdPath = Annotated[
+    int, PathParam(ge=1, le=ID_MAX, json_schema_extra=_INT64)
+]

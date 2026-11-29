@@ -1,19 +1,34 @@
 import re
 import uuid
+from io import BytesIO
 from pathlib import Path
 
 import anyio
+from anyio.to_thread import run_sync
 from fastapi import UploadFile
+from PIL import Image
 
 from src.bonfire.repository import BonfireRepository
-from src.common.config import AVATAR_MAX_BYTES, MEDIA_ROOT
-from src.common.database import SessionDependency
+from src.common.config import (
+    AVATAR_MAX_BYTES,
+    AVATAR_MAX_PIXELS,
+    MEDIA_ROOT,
+)
+from src.common.database import (
+    SessionDependency,
+    on_commit,
+    on_rollback,
+)
 from src.common.exception import (
     NotFoundError,
     PermissionDeniedError,
+    UnauthorizedError,
     UnprocessableError,
 )
-from src.common.hashing import hash_secret, verify_secret
+from src.common.hashing import (
+    hash_secret_async,
+    verify_secret_async,
+)
 from src.membership.repository import BonfireMemberRepository
 from src.realtime.publisher import RealtimePublisher
 from src.reference.repository import TopicRepository
@@ -32,10 +47,6 @@ from src.user.schema import (
 AVATAR_URL_PREFIX = "/api/v1/media/avatars"
 AVATAR_DIR = MEDIA_ROOT / "avatars"
 
-_IMAGE_SIGNATURES = {
-    b"\xff\xd8\xff": ".jpg",
-    b"\x89PNG\r\n\x1a\n": ".png",
-}
 _AVATAR_NAME = re.compile(r"^[0-9a-f]{32}\.(jpg|png)$")
 
 
@@ -60,6 +71,7 @@ def _invalid_avatar(message: str) -> UnprocessableError:
 
 class ProfileService:
     def __init__(self, session: SessionDependency) -> None:
+        self.session = session
         self.users = UserRepository(session)
         self.user_topics = UserTopicRepository(session)
         self.topics = TopicRepository(session)
@@ -88,14 +100,17 @@ class ProfileService:
     async def change_password(
         self, user: User, data: ChangePasswordRequest
     ) -> None:
-        self._check_password(user, data.current_password)
+        user = await self._lock_user(user.id)
+        await self._check_password(user, data.current_password)
         await self.users.update(
-            user.id, password_hash=hash_secret(data.new_password)
+            user.id,
+            password_hash=await hash_secret_async(data.new_password),
         )
 
     async def set_topics(
         self, user: User, data: SetTopicsRequest
     ) -> ProfileRead:
+        user = await self._lock_user(user.id)
         wanted = set(data.topic_ids)
         current = {
             link.topic_id
@@ -117,37 +132,35 @@ class ProfileService:
         if len(data) > AVATAR_MAX_BYTES:
             raise _invalid_avatar("File is too large")
 
-        extension = next(
-            (
-                ext
-                for signature, ext in _IMAGE_SIGNATURES.items()
-                if data.startswith(signature)
-            ),
-            None,
-        )
-        if extension is None:
-            raise _invalid_avatar(
-                "Only JPEG and PNG images are allowed"
-            )
-
+        extension = await run_sync(_image_extension, data)
+        user = await self._lock_user(user.id)
         name = f"{uuid.uuid4().hex}{extension}"
         await anyio.Path(AVATAR_DIR).mkdir(parents=True, exist_ok=True)
+        on_rollback(
+            self.session, lambda: self._remove_avatar_file(name)
+        )
         await anyio.Path(AVATAR_DIR / name).write_bytes(data)
 
         previous = user.avatar_path
         await self.users.update(user.id, avatar_path=name)
-        await self._remove_avatar_file(previous)
+        on_commit(
+            self.session, lambda: self._remove_avatar_file(previous)
+        )
         return await self.build(user)
 
     async def delete_avatar(self, user: User) -> None:
+        user = await self._lock_user(user.id)
         previous = user.avatar_path
         await self.users.update(user.id, avatar_path=None)
-        await self._remove_avatar_file(previous)
+        on_commit(
+            self.session, lambda: self._remove_avatar_file(previous)
+        )
 
     async def delete_account(
         self, user: User, data: DeleteAccountRequest
     ) -> None:
-        self._check_password(user, data.password)
+        user = await self._lock_user(user.id)
+        await self._check_password(user, data.password)
         avatar = user.avatar_path
 
         for bonfire in await self.bonfires.read_by_member(user.id):
@@ -167,7 +180,9 @@ class ProfileService:
 
         await self.users.delete(user.id)
         self.realtime.disconnect_user(user.id)
-        await self._remove_avatar_file(avatar)
+        on_commit(
+            self.session, lambda: self._remove_avatar_file(avatar)
+        )
 
     def avatar_file(self, name: str) -> Path:
         path = AVATAR_DIR / name
@@ -175,10 +190,40 @@ class ProfileService:
             raise NotFoundError("AVATAR_NOT_FOUND")
         return path
 
-    def _check_password(self, user: User, password: str) -> None:
-        if not verify_secret(password, user.password_hash):
+    async def _lock_user(self, user_id: int) -> User:
+        user = await self.users.lock(user_id)
+        if user is None:
+            raise UnauthorizedError()
+        return user
+
+    async def _check_password(self, user: User, password: str) -> None:
+        if not await verify_secret_async(password, user.password_hash):
             raise PermissionDeniedError("WRONG_PASSWORD")
 
     async def _remove_avatar_file(self, name: str | None) -> None:
         if name:
             await anyio.Path(AVATAR_DIR / name).unlink(missing_ok=True)
+
+
+def _image_extension(data: bytes) -> str:
+    try:
+        with Image.open(
+            BytesIO(data), formats=["JPEG", "PNG"]
+        ) as image:
+            extension = ".jpg" if image.format == "JPEG" else ".png"
+            if image.width * image.height > AVATAR_MAX_PIXELS:
+                raise ValueError("Image is too large")
+            image.verify()
+        with Image.open(
+            BytesIO(data), formats=["JPEG", "PNG"]
+        ) as image:
+            image.load()
+        return extension
+    except (
+        OSError,
+        ValueError,
+        Image.DecompressionBombError,
+    ) as exc:
+        raise _invalid_avatar(
+            "Upload a valid JPEG or PNG image (up to 20 megapixels)"
+        ) from exc

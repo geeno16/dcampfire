@@ -76,7 +76,20 @@ async def delete_account(
     await service.delete_account(user, data)
 
 
-@media_router.get("/avatars/{name}")
+@media_router.get(
+    "/avatars/{name}",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "content": {
+                media_type: {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+                for media_type in ("image/jpeg", "image/png")
+            }
+        }
+    },
+)
 async def get_avatar(
     name: str,
     _: CurrentUserDependency,
