@@ -13,4 +13,9 @@ local.properties
 .kotlin/
 android/.idea/*
 !android/.idea/runConfigurations/
+!android/.idea/detekt.xml
 !android/.idea/externalDependencies.xml
+bin/
+/node_modules/
+/package.json
+/package-lock.json

@@ -4,15 +4,20 @@ import javax.inject.Inject
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
-    alias(libs.plugins.detekt)
+    alias(libs.plugins.kotlin.serialization)
 }
 
-val backendPort = providers.gradleProperty("dcampfire.backendPort").getOrElse("8001")
+val backendPort = "8001"
+val debugApiUrl = providers.gradleProperty("dcampfire.debugApiUrl")
 val releaseApiUrl = providers
     .gradleProperty("dcampfire.releaseApiUrl")
     .getOrElse("https://dcampfire.invalid/")
 
 android {
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     namespace = "ru.dcampfire"
     compileSdk = 37
 
@@ -20,18 +25,29 @@ android {
         applicationId = "ru.dcampfire"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     androidResources {
         localeFilters += "ru"
     }
 
+    // AndroidX ships this ELF already stripped for each ABI.
+    packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
+
     buildTypes {
         debug {
-            buildConfigField("String", "BASE_URL", "\"http://localhost:$backendPort/\"")
-            buildConfigField("String", "EMULATOR_BASE_URL", "\"http://10.0.2.2:$backendPort/\"")
+            buildConfigField(
+                "String",
+                "BASE_URL",
+                "\"${debugApiUrl.getOrElse("http://localhost:$backendPort/")}\"",
+            )
+            buildConfigField(
+                "String",
+                "EMULATOR_BASE_URL",
+                "\"${debugApiUrl.getOrElse("http://10.0.2.2:$backendPort/")}\"",
+            )
         }
         release {
             buildConfigField("String", "BASE_URL", "\"$releaseApiUrl\"")
@@ -61,21 +77,11 @@ android {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
     compilerOptions {
-        allWarningsAsErrors = true
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        allWarningsAsErrors.set(true)
     }
-}
-
-detekt {
-    buildUponDefaultConfig = true
-    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
-    source.setFrom(
-        "src/main/kotlin",
-        "src/debug/kotlin",
-        "src/test/kotlin",
-        "src/androidTest/kotlin",
-    )
 }
 
 dependencies {
@@ -86,36 +92,15 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+    implementation(libs.androidx.lifecycle.viewmodel)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.kotlinx.coroutines.android)
     debugImplementation(libs.compose.ui.tooling)
 }
-
-abstract class DevTask : DefaultTask() {
+abstract class AdbReverse : DefaultTask() {
     @get:Inject
     abstract val exec: ExecOperations
 
-    protected fun findTool(name: String): String {
-        val home = System.getProperty("user.home")
-        val dirs = System.getenv("PATH").orEmpty().split(File.pathSeparator) +
-            listOf("/usr/local/bin", "/opt/homebrew/bin", "$home/.orbstack/bin")
-        return dirs.map { File(it, name) }.firstOrNull { it.canExecute() }?.absolutePath
-            ?: throw GradleException("$name not found in PATH")
-    }
-}
-
-abstract class StartBackend : DevTask() {
-    @get:Internal
-    abstract val composeDir: DirectoryProperty
-
-    @TaskAction
-    fun start() {
-        exec.exec {
-            workingDir = composeDir.get().asFile
-            commandLine(findTool("docker"), "compose", "up", "-d", "--build", "--wait", "app-prod")
-        }
-    }
-}
-
-abstract class AdbReverse : DevTask() {
     @get:Internal
     abstract val adb: RegularFileProperty
 
@@ -155,20 +140,9 @@ abstract class AdbReverse : DevTask() {
     }
 }
 
-val startBackend = tasks.register<StartBackend>("startBackend") {
-    group = "dev"
-    composeDir.set(rootProject.layout.projectDirectory.dir(".."))
-    outputs.upToDateWhen { false }
-}
-
-val adbReverse = tasks.register<AdbReverse>("adbReverse") {
-    group = "dev"
+tasks.register<AdbReverse>("adbReverse") {
+    group = "development"
     adb.set(androidComponents.sdkComponents.adb)
     port.set(backendPort)
     outputs.upToDateWhen { false }
-}
-
-tasks.register("devUp") {
-    group = "dev"
-    dependsOn(startBackend, adbReverse)
 }

@@ -1,18 +1,74 @@
+import groovy.json.JsonSlurper
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Duration
+import javax.inject.Inject
 import org.openapitools.generator.gradle.plugin.tasks.GenerateTask
 
 plugins {
+    idea
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.openapi.generator)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        allWarningsAsErrors.set(true)
+    }
+}
+
+abstract class StartBackend : DefaultTask() {
+    @get:Inject
+    abstract val processes: ExecOperations
+
+    @get:Internal
+    abstract val composeDirectory: DirectoryProperty
+
+    @get:Input
+    @get:Optional
+    abstract val externalSchemaUrl: Property<String>
+
+    @TaskAction
+    fun start() {
+        if (externalSchemaUrl.isPresent) return
+        val docker = dockerExecutable()
+        val environment = ByteArrayOutputStream()
+        processes.exec {
+            workingDir = composeDirectory.get().asFile
+            commandLine(docker, "compose", "config", "--environment")
+            standardOutput = environment
+        }
+        check(environment.toString(Charsets.UTF_8).lineSequence().any { it == "APP_ENV=dev" }) {
+            "Local Android builds require APP_ENV=dev in .env. For an existing server, set -Pdcampfire.openapiUrl."
+        }
+        processes.exec {
+            workingDir = composeDirectory.get().asFile
+            commandLine(
+                docker, "compose", "up", "-d", "--build", "--wait", "--wait-timeout", "90", "app-prod",
+            )
+        }
+    }
+
+    private fun dockerExecutable(): String {
+        val home = System.getProperty("user.home")
+        val directories = System.getenv("PATH").orEmpty().split(File.pathSeparator).filter(String::isNotBlank) +
+            listOf("/usr/local/bin", "/opt/homebrew/bin", "$home/.orbstack/bin")
+        val name = if (System.getProperty("os.name").startsWith("Windows")) "docker.exe" else "docker"
+        return directories.map { File(it, name) }.firstOrNull { it.canExecute() }?.absolutePath
+            ?: throw GradleException("Docker executable was not found in PATH")
+    }
 }
 
 abstract class FetchOpenApi : DefaultTask() {
@@ -25,57 +81,79 @@ abstract class FetchOpenApi : DefaultTask() {
     @TaskAction
     fun fetch() {
         val target = schema.get().asFile
+        val address = url.get()
         val body = try {
-            val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
-            val request = HttpRequest
-                .newBuilder(URI(url.get()))
-                .timeout(Duration.ofSeconds(10))
-                .build()
-            val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-            check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
-            response.body()
-        } catch (e: Exception) {
-            val reason = e.message ?: e.javaClass.simpleName
-            if (target.exists()) {
-                logger.warn(
-                    "OpenAPI schema unavailable at ${url.get()} ($reason), using cached ${target.name}",
-                )
-                return
+            val clientBuilder = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(3))
+                .version(HttpClient.Version.HTTP_1_1)
+            clientBuilder.build().use { client ->
+                val request = HttpRequest.newBuilder(URI(address))
+                    .header("Accept", "application/json")
+                    .timeout(Duration.ofSeconds(10))
+                    .build()
+                val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+                check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
+                val document = JsonSlurper().parseText(response.body()) as? Map<*, *>
+                check(document?.get("openapi") is String && document["paths"] is Map<*, *>) {
+                    "Invalid OpenAPI document"
+                }
+                response.body()
             }
-            throw GradleException(
-                "OpenAPI schema unavailable at ${url.get()} ($reason). " +
-                    "Start the backend: docker compose up -d --build app-prod",
-            )
+        } catch (e: Exception) {
+            if (e is InterruptedException) Thread.currentThread().interrupt()
+            throw GradleException("Cannot fetch OpenAPI from $address: ${e.message ?: e.javaClass.simpleName}", e)
         }
         if (!target.exists() || target.readText() != body) {
             target.parentFile.mkdirs()
-            target.writeText(body)
+            val temporary = Files.createTempFile(target.parentFile.toPath(), "openapi-", ".json")
+            try {
+                Files.writeString(temporary, body)
+                Files.move(
+                    temporary,
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } finally {
+                Files.deleteIfExists(temporary)
+            }
         }
     }
 }
 
+val schemaUrl = providers.gradleProperty("dcampfire.openapiUrl")
+
+val startBackend = tasks.register<StartBackend>("startBackend") {
+    group = "development"
+    composeDirectory.set(rootProject.layout.projectDirectory.dir(".."))
+    externalSchemaUrl.set(schemaUrl)
+}
+
 val fetchOpenApi = tasks.register<FetchOpenApi>("fetchOpenApi") {
     group = "openapi"
-    url.set(
-        providers
-            .gradleProperty("dcampfire.openapiUrl")
-            .orElse("http://localhost:8001/openapi.json"),
-    )
+    dependsOn(startBackend)
+    url.set(schemaUrl.orElse("http://localhost:8001/openapi.json"))
     schema.set(layout.buildDirectory.file("openapi/openapi.json"))
     outputs.upToDateWhen { false }
 }
 
-val openApiGenerate = tasks.named<GenerateTask>("openApiGenerate") {
+val openApiOutput = layout.buildDirectory.dir("generated/openapi")
+
+val openApiGenerate = tasks.register<GenerateTask>("openApiGenerate") {
+    group = "openapi"
+    description = "Generate the Kotlin client from the backend OpenAPI schema."
     generatorName.set("kotlin")
     library.set("jvm-retrofit2")
     inputSpec.set(fetchOpenApi.flatMap { it.schema })
-    outputDir.set(layout.buildDirectory.dir("generated/openapi"))
+    templateDir.set(layout.projectDirectory.dir("openapi-templates"))
+    outputDir.set(openApiOutput)
     packageName.set("ru.dcampfire.api")
     cleanupOutput.set(true)
     generateApiTests.set(false)
     generateModelTests.set(false)
     generateApiDocumentation.set(false)
     generateModelDocumentation.set(false)
+    schemaMappings.set(mapOf("BonfireUpdateRequest" to "kotlinx.serialization.json.JsonObject"))
     openapiNormalizer.set(mapOf("SIMPLIFY_ONEOF_ANYOF" to "true"))
     configOptions.set(
         mapOf(
@@ -95,6 +173,10 @@ sourceSets {
     }
 }
 
+idea.module {
+    generatedSourceDirs.add(openApiOutput.get().dir("src/main/kotlin").asFile)
+}
+
 dependencies {
     api(libs.retrofit)
     api(libs.okhttp)
@@ -103,4 +185,6 @@ dependencies {
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.retrofit.scalars)
     implementation(libs.okhttp.logging)
+    testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }
