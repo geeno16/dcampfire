@@ -1,59 +1,66 @@
+name: dcampfire
+
+x-api-health: &api-health
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+  interval: 3s
+  timeout: 5s
+  retries: 15
+
 services:
   db:
     image: postgres:16
-    platform: linux/amd64
-    container_name: dcampfire_db
-    env_file:
-      - .env
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 10
 
   app-dev:
     profiles: ["dev"]
-    platform: linux/amd64
     image: dcampfire-app-dev
-    container_name: dcampfire_app
     env_file:
       - .env
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    healthcheck: *api-health
     volumes:
       - .:/workspace
+      - media_data:/workspace/backend/media
     working_dir: /workspace/backend
-    command: tail -f /dev/null
+    command:
+      - sh
+      - -ec
+      - |
+        if [ "$${APP_ENV:-}" != dev ]; then
+          echo "VS Code Dev Containers requires APP_ENV=dev in .env" >&2
+          exit 1
+        fi
+        exec python -m uvicorn src.main:app --host 0.0.0.0 --port 8000 --ws websockets-sansio --reload
 
   app-prod:
     profiles: ["prod"]
-    platform: linux/amd64
     build:
       context: .
-      dockerfile: Dockerfile
       target: prod
-    image: dcampfire-app-prod
-    container_name: dcampfire_app_prod
     env_file:
       - .env
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8001:8000"
+      - "${API_BIND_HOST:-127.0.0.1}:8001:8000"
     volumes:
       - media_data:/workspace/backend/media
+    healthcheck: *api-health
     restart: unless-stopped
 
 volumes:

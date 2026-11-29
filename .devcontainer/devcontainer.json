@@ -1,11 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/devcontainers/spec/main/schemas/devContainer.base.schema.json",
   "name": "Dcampfire",
-  "initializeCommand": "docker build --platform linux/amd64 --target dev -t dcampfire-app-dev .",
+  "initializeCommand": ["docker", "build", "--target", "dev", "--tag", "dcampfire-app-dev", "."],
   "dockerComposeFile": ["../docker-compose.yaml"],
   "service": "app-dev",
+  "runServices": ["app-dev"],
   "workspaceFolder": "/workspace",
-  "shutdownAction": "stopCompose",
+  "overrideCommand": false,
+  "shutdownAction": "none",
   "customizations": {
     "vscode": {
       "extensions": [
