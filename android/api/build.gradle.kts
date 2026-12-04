@@ -121,18 +121,28 @@ abstract class FetchOpenApi : DefaultTask() {
     }
 }
 
-val schemaUrl = providers.gradleProperty("dcampfire.openapiUrl")
+val isProduction = rootProject.extra["isProduction"] as Boolean
+val releaseApiUrl = rootProject.extra["releaseApiUrl"] as String
+val schemaUrlOverride = providers.gradleProperty("dcampfire.openapiUrl")
 
-val startBackend = tasks.register<StartBackend>("startBackend") {
-    group = "development"
-    composeDirectory.set(rootProject.layout.projectDirectory.dir(".."))
-    externalSchemaUrl.set(schemaUrl)
+val startBackend = if (isProduction) {
+    null
+} else {
+    tasks.register<StartBackend>("startBackend") {
+        group = "development"
+        composeDirectory.set(rootProject.layout.projectDirectory.dir(".."))
+        externalSchemaUrl.set(schemaUrlOverride)
+    }
 }
 
 val fetchOpenApi = tasks.register<FetchOpenApi>("fetchOpenApi") {
     group = "openapi"
-    dependsOn(startBackend)
-    url.set(schemaUrl.orElse("http://localhost:8001/openapi.json"))
+    if (startBackend != null) dependsOn(startBackend)
+    if (isProduction) {
+        url.set("${releaseApiUrl}openapi.json")
+    } else {
+        url.set(schemaUrlOverride.orElse("http://localhost:8001/openapi.json"))
+    }
     schema.set(layout.buildDirectory.file("openapi/openapi.json"))
     outputs.upToDateWhen { false }
 }

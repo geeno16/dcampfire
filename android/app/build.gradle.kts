@@ -1,4 +1,5 @@
 import java.io.ByteArrayOutputStream
+import java.util.Properties
 import javax.inject.Inject
 
 plugins {
@@ -9,9 +10,22 @@ plugins {
 
 val backendPort = "8001"
 val debugApiUrl = providers.gradleProperty("dcampfire.debugApiUrl")
-val releaseApiUrl = providers
-    .gradleProperty("dcampfire.releaseApiUrl")
-    .getOrElse("https://dcampfire.invalid/")
+val isProduction = rootProject.extra["isProduction"] as Boolean
+val releaseApiUrl = rootProject.extra["releaseApiUrl"] as String
+val signingFile = rootProject.file(
+    providers.environmentVariable("DCAMPFIRE_SIGNING_PROPERTIES")
+        .getOrElse("${providers.systemProperty("user.home").get()}/.config/dcampfire/signing.properties"),
+)
+val releaseSigning = if (isProduction) {
+    val signingContents = providers.fileContents(layout.file(providers.provider { signingFile })).asText.orNull
+        ?: throw GradleException("Set up Android release signing in $signingFile.")
+    Properties().apply { load(signingContents.reader()) }
+} else {
+    null
+}
+
+fun Properties.signingValue(key: String): String = getProperty(key)?.takeIf { it.isNotBlank() }
+    ?: throw GradleException("Set $key in $signingFile to sign the Android release.")
 
 android {
     compileOptions {
@@ -36,6 +50,18 @@ android {
     // AndroidX ships this ELF already stripped for each ABI.
     packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("production") {
+                storeFile = signingFile.resolveSibling(releaseSigning.signingValue("storeFile"))
+                storePassword = releaseSigning.signingValue("storePassword")
+                keyAlias = releaseSigning.signingValue("keyAlias")
+                keyPassword = releaseSigning.signingValue("keyPassword")
+                storeType = releaseSigning.getProperty("storeType")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             buildConfigField(
@@ -52,6 +78,7 @@ android {
         release {
             buildConfigField("String", "BASE_URL", "\"$releaseApiUrl\"")
             buildConfigField("String", "EMULATOR_BASE_URL", "\"$releaseApiUrl\"")
+            signingConfig = signingConfigs.findByName("production")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))

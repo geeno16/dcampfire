@@ -1,4 +1,5 @@
 import io.gitlab.arturbosch.detekt.Detekt
+import java.net.URI
 
 plugins {
     alias(libs.plugins.android.application) apply false
@@ -9,6 +10,41 @@ plugins {
     alias(libs.plugins.detekt) apply false
     alias(libs.plugins.spotless)
 }
+
+val androidEnvKeys = setOf("APP_ENV", "API_BASE_URL")
+val androidEnv = providers.fileContents(layout.projectDirectory.file("../.env")).asText.orElse("").get()
+    .lineSequence()
+    .mapNotNull { line ->
+        val assignment = line.trimStart().removePrefix("export ")
+        val key = assignment.substringBefore('=').trimEnd()
+        if (key !in androidEnvKeys || '=' !in assignment) return@mapNotNull null
+
+        val value = assignment.substringAfter('=').trim()
+        key to when (value.firstOrNull()) {
+            '\'' -> value.drop(1).substringBefore('\'')
+            '"' -> value.drop(1).substringBefore('"')
+            else -> value.substringBefore(" #").trimEnd()
+        }
+    }
+    .toMap()
+val appEnvironment = providers.environmentVariable("APP_ENV").orNull ?: androidEnv["APP_ENV"] ?: "dev"
+require(appEnvironment in setOf("dev", "prod")) { "APP_ENV must be dev or prod." }
+
+val isProduction = appEnvironment == "prod"
+val releaseApiUrl = if (isProduction) {
+    val url = androidEnv["API_BASE_URL"]?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("Set API_BASE_URL in .env to the public HTTPS address of the production API.")
+    val uri = URI(url)
+    require(
+        uri.scheme.equals("https", ignoreCase = true) && uri.host != null && uri.userInfo == null &&
+            uri.query == null && uri.fragment == null,
+    ) { "API_BASE_URL must be an HTTPS URL without user info, a query, or a fragment." }
+    "${url.trimEnd('/')}/"
+} else {
+    providers.gradleProperty("dcampfire.releaseApiUrl").getOrElse("https://dcampfire.invalid/")
+}
+extra.set("isProduction", isProduction)
+extra.set("releaseApiUrl", releaseApiUrl)
 
 val detektCli = libs.detekt.cli
 subprojects {
