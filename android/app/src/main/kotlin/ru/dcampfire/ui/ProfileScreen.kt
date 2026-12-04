@@ -52,7 +52,7 @@ internal fun ProfileScreen(
         ProfileAvatar(state, profile, api, onUploadAvatar, onDeleteAvatar)
         ProfileIdentity(state, profile, onUpdateNickname, onValidation)
         ProfilePassword(state, onChangePassword, onValidation)
-        BlockedUsers(state.data.blockedUsers, onUnblock)
+        BlockedUsers(state.data.blockedUsers, api, !state.busy, onUnblock)
         LegalLinks(showSupport = true)
         AccountControls(state, onLogout, onDeleteAccount, Modifier.padding(top = 36.dp))
     }
