@@ -40,8 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.dcampfire.AppState
+import ru.dcampfire.ModerationActions
 import ru.dcampfire.R
 import ru.dcampfire.api.models.ProfileRead
+import ru.dcampfire.api.models.ReportTarget
 import ru.dcampfire.client.CampfireClient
 
 private const val DEFAULT_BONFIRE_CAPACITY = 5
@@ -59,6 +61,7 @@ internal fun HomeScreen(
     onDecline: (Long) -> Unit,
     onOpen: (Long) -> Unit,
     onCreate: () -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     val profile = state.data.profile
@@ -97,7 +100,7 @@ internal fun HomeScreen(
                     )
                 }
             } else if (discovery) {
-                recommendedBonfires(state, capacity, canJoin, onJoin)
+                recommendedBonfires(state, capacity, canJoin, onJoin, moderation)
             } else {
                 myBonfires(state, api, onJoin, onDecline, onOpen)
             }
@@ -120,6 +123,7 @@ private fun LazyListScope.recommendedBonfires(
     capacity: Int,
     canJoin: Boolean,
     onJoin: (Long) -> Unit,
+    moderation: ModerationActions,
 ) {
     val profile = state.data.profile
     item {
@@ -146,6 +150,7 @@ private fun LazyListScope.recommendedBonfires(
             capacity,
             join = { onJoin(card.id) },
             enabled = canJoin,
+            onReport = { moderation.openReport(ReportTarget.BONFIRE, card.id) },
         )
     }
 }

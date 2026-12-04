@@ -151,6 +151,7 @@ internal fun RegisterScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        LegalLinks()
     }
 }
 

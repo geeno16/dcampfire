@@ -94,6 +94,7 @@ internal fun BonfireTile(
     onOpen: (() -> Unit)? = null,
     join: (() -> Unit)? = null,
     enabled: Boolean = true,
+    onReport: (() -> Unit)? = null,
 ) {
     val cardModifier = if (onOpen == null) modifier else modifier.clickable(onClick = onOpen)
     Card(
@@ -108,6 +109,7 @@ internal fun BonfireTile(
             ) {
                 FireTile(fireColor(card.color))
                 BonfireSummary(card, badge, capacity, Modifier.weight(1f))
+                if (onReport != null) ModerationMenu(onReport = onReport)
             }
             BonfireTopicTags(card.topics)
             if (join != null) {

@@ -1,9 +1,11 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from src.common.repository import UNSET, Repository, Unset
 from src.message.model import Message
+from src.moderation.model import HiddenMessage
+from src.moderation.repository import blocked_users
 from src.user.model import User
 
 
@@ -59,11 +61,20 @@ class MessageRepository(Repository[Message]):
         limit: int,
         before_id: int | None = None,
         after_id: int | None = None,
+        *,
+        viewer_id: int,
     ) -> list[tuple[Message, User | None]]:
         query = (
             select(Message, User)
             .outerjoin(User, User.id == Message.author_id)
-            .where(Message.bonfire_id == bonfire_id)
+            .where(
+                Message.bonfire_id == bonfire_id,
+                Message.id.not_in(select(HiddenMessage.message_id)),
+                or_(
+                    Message.author_id.is_(None),
+                    Message.author_id.not_in(blocked_users(viewer_id)),
+                ),
+            )
             .limit(limit)
         )
         if after_id is not None:

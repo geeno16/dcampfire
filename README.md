@@ -23,3 +23,9 @@ cd android
 ```
 
 Готовый APK лежит в `android/app/build/outputs/apk/release/app-release.apk`.
+
+## Модерация
+
+Задайте `MODERATOR_EMAIL` в `.env` сервера и подтвердите эту почту в аккаунте «Костра». В Swagger (`/docs`) получите токен через `/api/v1/auth/login` и используйте его в **Authorize**. Очередь жалоб доступна через `GET /api/v1/moderation/queue`. Решение принимается через `POST /api/v1/moderation/queue/{report_id}/review`.
+
+Публичные правила и политика доступны на `/rules` и `/privacy`.

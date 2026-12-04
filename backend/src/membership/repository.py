@@ -3,6 +3,7 @@ from sqlalchemy import func, select
 from src.bonfire.model import Bonfire
 from src.common.repository import UNSET, Repository, Unset
 from src.membership.model import BonfireMember, Invitation
+from src.moderation.repository import either_blocked
 from src.user.model import User
 
 
@@ -93,7 +94,10 @@ class InvitationRepository(Repository[Invitation]):
             select(Invitation, Bonfire, User)
             .join(Bonfire, Bonfire.id == Invitation.bonfire_id)
             .join(User, User.id == Bonfire.owner_id)
-            .where(Invitation.user_id == user_id)
+            .where(
+                Invitation.user_id == user_id,
+                ~either_blocked(user_id, Bonfire.owner_id).exists(),
+            )
             .order_by(Invitation.created_at.desc(), Bonfire.id.desc())
         )
         return [

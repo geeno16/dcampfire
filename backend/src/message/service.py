@@ -1,6 +1,8 @@
 import math
 from datetime import UTC, datetime
 
+from sqlalchemy import select
+
 from src.bonfire.service import BonfireService
 from src.common.config import MESSAGE_PAUSE
 from src.common.database import SessionDependency
@@ -15,6 +17,7 @@ from src.message.schema import (
     SendMessageRequest,
     SendMessageResponse,
 )
+from src.moderation.model import UserBlock
 from src.realtime.publisher import RealtimePublisher
 from src.user.model import User
 from src.user.repository import UserRepository
@@ -33,6 +36,7 @@ def _message_read(message: Message, author: User | None) -> MessageRead:
 
 class MessageService:
     def __init__(self, session: SessionDependency) -> None:
+        self.session = session
         self.messages = MessageRepository(session)
         self.users = UserRepository(session)
         self.bonfire_service = BonfireService(session)
@@ -58,7 +62,11 @@ class MessageService:
             )
         await self.bonfire_service.get_for_member(user, bonfire_id)
         rows = await self.messages.read_page(
-            bonfire_id, limit, before_id=before_id, after_id=after_id
+            bonfire_id,
+            limit,
+            before_id=before_id,
+            after_id=after_id,
+            viewer_id=user.id,
         )
         return [
             _message_read(message, author) for message, author in rows
@@ -88,8 +96,21 @@ class MessageService:
             created_at=now,
         )
         message_read = _message_read(message, user)
+        excluded = set(
+            await self.session.scalars(
+                select(UserBlock.blocker_id).where(
+                    UserBlock.blocked_id == user.id
+                )
+            )
+        )
         self.realtime.message_created(
-            await self.bonfire_service.member_ids(bonfire_id),
+            [
+                member
+                for member in await self.bonfire_service.member_ids(
+                    bonfire_id
+                )
+                if member not in excluded
+            ],
             bonfire_id,
             message_read.model_dump(mode="json"),
         )

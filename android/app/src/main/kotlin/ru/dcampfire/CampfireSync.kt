@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
+import ru.dcampfire.api.models.ModerationState
 
 private const val RECOMMENDED_BONFIRES_PAGE_SIZE = 50
 
@@ -62,6 +63,11 @@ internal class CampfireSync(
         state = state.copy(data = state.data.copy(config = config), offline = false)
     }
 
+    private fun applyModeration(moderation: ModerationState) {
+        val updated = state.data.withModeration(moderation)
+        state = state.copy(data = updated, exhaustedHistory = state.exhaustedHistory.intersect(updated.messages.keys))
+    }
+
     suspend fun synchronize() = syncLock.withLock {
         coroutineScope {
             val configTask = async { api.body(api.reference.getConfig()) }
@@ -78,6 +84,7 @@ internal class CampfireSync(
                 }
             }
             val invitationsTask = async { api.body(api.membership.listInvitations()) }
+            val moderationTask = async { api.body(api.moderation.getModerationState()) }
             val config = configTask.await()
             val profile = profileTask.await()
             val topics = topicsTask.await()
@@ -100,6 +107,7 @@ internal class CampfireSync(
                     exhaustedHistory = state.exhaustedHistory.intersect(ids),
                     offline = false,
                 )
+            applyModeration(moderationTask.await())
             refreshSelectedBonfire(ids)
             cache.persist()
             val recommendations = recommendationsTask.await()

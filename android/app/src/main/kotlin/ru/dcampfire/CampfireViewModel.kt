@@ -20,6 +20,7 @@ class CampfireViewModel(application: Application) : AndroidViewModel(application
     private val actions = AppActions(appState, viewModelScope, cache, ::logout, ::forgetBonfire)
     internal val chat = BonfireHistory(appState, cache, actions)
     private val sync = CampfireSync(appState, viewModelScope, cache, actions, chat)
+    internal val moderation = ModerationActions(appState, api, actions, sync)
     private val realtime = RealtimeUpdates(appState, viewModelScope, cache, sync, chat, ::logout)
     internal val session = CampfireSession(appState, viewModelScope, cache, actions, sync, realtime)
     internal val bonfires = BonfireActions(appState, api, actions, sync, chat)

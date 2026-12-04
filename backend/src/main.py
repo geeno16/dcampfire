@@ -22,6 +22,8 @@ from src.membership.route import (
     my_invitations_router,
 )
 from src.message.route import message_router
+from src.moderation.pages import legal_router
+from src.moderation.route import moderation_router
 from src.realtime.route import realtime_router
 from src.reference.route import reference_router
 from src.reference.seed import seed_topics
@@ -78,6 +80,9 @@ for router in (
     membership_router,
     my_invitations_router,
     message_router,
+    moderation_router,
     realtime_router,
 ):
     app.include_router(router, prefix="/api/v1")
+
+app.include_router(legal_router)

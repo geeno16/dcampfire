@@ -7,6 +7,7 @@ from src.auth.service import AuthService
 from src.auth.token import decode_access_token
 from src.common.database import SessionDependency
 from src.common.exception import UnauthorizedError
+from src.moderation.repository import suspended
 from src.user.model import User
 from src.user.repository import UserRepository
 
@@ -27,7 +28,11 @@ async def get_current_user(
         raise UnauthorizedError()
 
     users = await UserRepository(session).read(id=user_id)
-    if not users or not users[0].email_verified:
+    if (
+        not users
+        or not users[0].email_verified
+        or await suspended(session, user_id)
+    ):
         raise UnauthorizedError()
     return users[0]
 

@@ -38,7 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.dcampfire.AppState
+import ru.dcampfire.ModerationActions
 import ru.dcampfire.api.models.BonfireDetail
+import ru.dcampfire.api.models.ReportTarget
 import ru.dcampfire.client.CampfireClient
 
 @Composable
@@ -48,13 +50,14 @@ internal fun MembersScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onLeave: (Long) -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.selected
     var leaving by remember { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
         MembersHeader(detail, onBack)
-        MembersPanel(state, api, onEdit, { leaving = true }, Modifier.align(Alignment.BottomCenter))
+        MembersPanel(state, api, onEdit, { leaving = true }, moderation, Modifier.align(Alignment.BottomCenter))
         if (leaving) {
             LeaveBonfireDialog(
                 { leaving = false },
@@ -122,6 +125,7 @@ private fun MembersPanel(
     api: CampfireClient,
     onEdit: () -> Unit,
     onRequestLeave: () -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.selected
@@ -147,7 +151,7 @@ private fun MembersPanel(
                 color = Cream,
             )
         }
-        MemberList(detail, state.data.profile?.id, api)
+        MemberList(state, api, moderation)
         detail?.album?.let { album ->
             ActionPill(
                 "♫  ${album.title ?: "Альбом"} в Яндекс Музыке",
@@ -175,13 +179,19 @@ private fun MembersPanel(
 }
 
 @Composable
-private fun MemberList(detail: BonfireDetail?, profileId: Long?, api: CampfireClient, modifier: Modifier = Modifier) {
+private fun MemberList(
+    state: AppState,
+    api: CampfireClient,
+    moderation: ModerationActions,
+    modifier: Modifier = Modifier,
+) {
+    val detail = state.selected
     Column(
         modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         detail?.members.orEmpty().forEachIndexed { index, member ->
-            val isSelf = member.id == profileId
+            val isSelf = member.id == state.data.profile?.id
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(
                     api,
@@ -203,6 +213,13 @@ private fun MemberList(detail: BonfireDetail?, profileId: Long?, api: CampfireCl
                     )
                 } else if (isSelf) {
                     Text("ВЫ", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+                if (!isSelf) {
+                    ModerationMenu(
+                        onReport = { moderation.openReport(ReportTarget.USER, member.id) },
+                        onBlock = { moderation.toggleBlock(member.id) },
+                        blocked = state.data.blockedUsers.any { it.id == member.id },
+                    )
                 }
             }
         }

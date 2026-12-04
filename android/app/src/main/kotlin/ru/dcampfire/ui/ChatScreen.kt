@@ -61,9 +61,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.filterNotNull
 import ru.dcampfire.AppState
+import ru.dcampfire.ModerationActions
 import ru.dcampfire.R
 import ru.dcampfire.api.models.BonfireDetail
 import ru.dcampfire.api.models.MessageRead
+import ru.dcampfire.api.models.ReportTarget
 import ru.dcampfire.client.CampfireClient
 
 private val MessageTime = DateTimeFormatter.ofPattern("HH:mm")
@@ -78,6 +80,7 @@ internal fun ChatScreen(
     onEdit: () -> Unit,
     onLoadOlder: suspend (Long, Long) -> Unit,
     onSend: (String) -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     val detail = state.selected
@@ -88,12 +91,12 @@ internal fun ChatScreen(
             detail?.color?.let(::fireColor) ?: Orange,
         )
         Column(Modifier.fillMaxSize().imePadding().background(Color(0x3308080C))) {
-            ChatHeader(detail, api, state.busy, owner, onBack, onMembers, onEdit)
+            ChatHeader(detail, api, state.busy, owner, onBack, onMembers, onEdit, moderation)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 var detailsHeight by remember { mutableIntStateOf(0) }
                 val topInset = if (detail != null) with(LocalDensity.current) { detailsHeight.toDp() } else 0.dp
                 key(state.selectedId) {
-                    ChatTimeline(state, api, onLoadOlder, topInset)
+                    ChatTimeline(state, api, onLoadOlder, topInset, moderation)
                 }
                 if (detail != null) {
                     ChatDetails(detail, Modifier.align(Alignment.TopCenter).onSizeChanged { detailsHeight = it.height })
@@ -113,6 +116,7 @@ private fun ChatHeader(
     onBack: () -> Unit,
     onMembers: () -> Unit,
     onEdit: () -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -153,7 +157,7 @@ private fun ChatHeader(
             )
         }
         if (detail != null) {
-            ChatHeaderActions(detail, api, busy, owner, onMembers, onEdit)
+            ChatHeaderActions(detail, api, busy, owner, onMembers, onEdit, moderation)
         }
     }
 }
@@ -166,6 +170,7 @@ private fun ChatHeaderActions(
     owner: Boolean,
     onMembers: () -> Unit,
     onEdit: () -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -200,6 +205,8 @@ private fun ChatHeaderActions(
                     Icon(painterResource(R.drawable.ic_edit), contentDescription = "Редактировать костёр")
                 }
             }
+        } else {
+            ModerationMenu(onReport = { moderation.openReport(ReportTarget.BONFIRE, detail.id) })
         }
     }
 }
@@ -249,6 +256,7 @@ private fun ChatTimeline(
     api: CampfireClient,
     onLoadOlder: suspend (Long, Long) -> Unit,
     topInset: Dp,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
 ) {
     val list = rememberLazyListState()
@@ -272,7 +280,7 @@ private fun ChatTimeline(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             items(messages.asReversed(), key = { it.id }) { message ->
-                MessageBubble(message, state.data.profile?.id, api)
+                MessageBubble(message, state.data.profile?.id, api, moderation)
             }
             if (messages.isEmpty() && state.selected != null) {
                 item {
@@ -387,7 +395,13 @@ private fun SendMessageButton(remaining: Int, enabled: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun MessageBubble(message: MessageRead, profileId: Long?, api: CampfireClient, modifier: Modifier = Modifier) {
+private fun MessageBubble(
+    message: MessageRead,
+    profileId: Long?,
+    api: CampfireClient,
+    moderation: ModerationActions,
+    modifier: Modifier = Modifier,
+) {
     val author = message.author
     val own = author != null && author.id == profileId
     val secondaryColor = if (own) Color(0xFF594834) else Muted
@@ -436,6 +450,11 @@ private fun MessageBubble(message: MessageRead, profileId: Long?, api: CampfireC
                 Modifier.size(31.dp),
                 ring = Cream,
                 initialsSize = 10.sp,
+            )
+        } else {
+            ModerationMenu(
+                onReport = { moderation.openReport(ReportTarget.MESSAGE, message.id) },
+                onBlock = author?.let { { moderation.toggleBlock(it.id) } },
             )
         }
     }

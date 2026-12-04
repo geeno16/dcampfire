@@ -38,6 +38,7 @@ import ru.dcampfire.ui.MembersScreen
 import ru.dcampfire.ui.NightBackground
 import ru.dcampfire.ui.ProfileScreen
 import ru.dcampfire.ui.RegisterScreen
+import ru.dcampfire.ui.ReportDialog
 import ru.dcampfire.ui.TopicScreen
 import ru.dcampfire.ui.VerifyScreen
 
@@ -54,7 +55,11 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(PlatformColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(PlatformColor.TRANSPARENT),
         )
-        setContent { CampfireApp(campfire, ::retryConnection) }
+        setContent {
+            LifecycleEventEffect(Lifecycle.Event.ON_START) { campfire.refresh() }
+            BackHandler(campfire.state.screen !in ScreensWithoutAppBackHandler, campfire::back)
+            CampfireApp(campfire, ::retryConnection)
+        }
         if (savedInstanceState == null && needsLocalNetworkPermission()) retryConnection()
     }
 
@@ -79,9 +84,7 @@ private val ScreensWithoutAppBackHandler =
 @Composable
 private fun CampfireApp(vm: CampfireViewModel, retryConnection: () -> Unit, modifier: Modifier = Modifier) {
     val state = vm.state
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.refresh() }
-    BackHandler(state.screen !in ScreensWithoutAppBackHandler, vm::back)
-    CampfireFrame(state, retryConnection, vm::dismissAnnouncement, modifier) { snackbarHostState ->
+    CampfireFrame(state, retryConnection, vm::dismissAnnouncement, vm.moderation, modifier) { snackbarHostState ->
         when (state.screen) {
             Screen.LOADING -> CircularProgressIndicator(Modifier.align(Alignment.Center))
 
@@ -109,6 +112,7 @@ private fun CampfireApp(vm: CampfireViewModel, retryConnection: () -> Unit, modi
                 onDecline = vm.bonfires::decline,
                 onOpen = vm.bonfires::openBonfire,
                 onCreate = { vm.bonfires.editBonfire(true) },
+                moderation = vm.moderation,
             )
 
             Screen.CHAT -> ChatScreen(
@@ -119,6 +123,7 @@ private fun CampfireApp(vm: CampfireViewModel, retryConnection: () -> Unit, modi
                 onEdit = { vm.bonfires.editBonfire(false) },
                 onLoadOlder = vm.chat::loadOlder,
                 onSend = vm.chat::sendMessage,
+                moderation = vm.moderation,
             )
 
             Screen.MEMBERS -> MembersScreen(
@@ -127,6 +132,7 @@ private fun CampfireApp(vm: CampfireViewModel, retryConnection: () -> Unit, modi
                 vm::back,
                 { vm.bonfires.editBonfire(false) },
                 vm.bonfires::removeMember,
+                vm.moderation,
             )
 
             Screen.EDIT -> EditScreen(
@@ -138,7 +144,7 @@ private fun CampfireApp(vm: CampfireViewModel, retryConnection: () -> Unit, modi
             Screen.PROFILE -> ProfileScreen(
                 state, vm.api, vm::back, vm.profile::uploadAvatar, vm.profile::deleteAvatar,
                 vm.profile::updateNickname, vm.profile::changePassword,
-                vm::validation, vm.session::logout, vm.profile::deleteAccount,
+                vm::validation, vm.session::logout, vm.profile::deleteAccount, vm.moderation::toggleBlock,
             )
         }
     }
@@ -149,6 +155,7 @@ private fun CampfireFrame(
     state: AppState,
     onRetry: () -> Unit,
     onDismiss: (String) -> Unit,
+    moderation: ModerationActions,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.(SnackbarHostState) -> Unit,
 ) {
@@ -173,6 +180,9 @@ private fun CampfireFrame(
                     onDismiss,
                     Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
                 )
+                state.reporting?.let { subject ->
+                    ReportDialog(subject, state.busy, moderation::closeReport, moderation::submitReport)
+                }
             }
         }
     }

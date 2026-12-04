@@ -44,6 +44,7 @@ internal fun ProfileScreen(
     onValidation: (Map<String, String>) -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: (String) -> Unit,
+    onUnblock: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val profile = state.data.profile
@@ -51,6 +52,8 @@ internal fun ProfileScreen(
         ProfileAvatar(state, profile, api, onUploadAvatar, onDeleteAvatar)
         ProfileIdentity(state, profile, onUpdateNickname, onValidation)
         ProfilePassword(state, onChangePassword, onValidation)
+        BlockedUsers(state.data.blockedUsers, onUnblock)
+        LegalLinks(showSupport = true)
         AccountControls(state, onLogout, onDeleteAccount, Modifier.padding(top = 36.dp))
     }
 }

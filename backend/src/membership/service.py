@@ -13,6 +13,7 @@ from src.membership.repository import (
     InvitationRepository,
 )
 from src.membership.schema import InvitationRead, InviteRequest
+from src.moderation.repository import interaction_blocked
 from src.realtime.publisher import RealtimePublisher
 from src.user.model import User
 from src.user.repository import UserRepository
@@ -21,6 +22,7 @@ from src.user.service import user_brief
 
 class MembershipService:
     def __init__(self, session: SessionDependency) -> None:
+        self.session = session
         self.bonfires = BonfireRepository(session)
         self.members = BonfireMemberRepository(session)
         self.invitations = InvitationRepository(session)
@@ -43,7 +45,12 @@ class MembershipService:
                 bonfire_id=bonfire_id, user_id=user.id
             )
         )
-        if not bonfire.is_open and not invited:
+        if not bonfire.is_open and (
+            not invited
+            or await interaction_blocked(
+                self.session, user.id, bonfire.owner_id
+            )
+        ):
             raise NotFoundError("BONFIRE_NOT_FOUND")
         if await self._members_count(bonfire_id) >= BONFIRE_CAPACITY:
             raise ConflictError("BONFIRE_FULL")
@@ -101,6 +108,8 @@ class MembershipService:
         if not targets:
             raise NotFoundError("USER_NOT_FOUND")
         target = targets[0]
+        if await interaction_blocked(self.session, user.id, target.id):
+            raise PermissionDeniedError("INVITATION_UNAVAILABLE")
 
         if await self.members.read(
             bonfire_id=bonfire_id, user_id=target.id

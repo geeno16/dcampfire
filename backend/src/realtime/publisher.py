@@ -12,6 +12,7 @@ EventType = Literal[
     "bonfire.removed",
     "invitation.created",
     "invitation.removed",
+    "moderation.updated",
 ]
 RemovalReason = Literal["deleted", "kicked", "left"]
 

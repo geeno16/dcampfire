@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.auth.token import decode_access_token
 from src.common.database import get_session_factory
+from src.moderation.repository import suspended
 from src.realtime.hub import hub
 from src.user.repository import UserRepository
 
@@ -33,7 +34,11 @@ async def authenticate(
         users = await UserRepository(session).read(
             id=user_id, email_verified=True
         )
-    return user_id if users else None
+        return (
+            user_id
+            if users and not await suspended(session, user_id)
+            else None
+        )
 
 
 @realtime_router.websocket("/ws")

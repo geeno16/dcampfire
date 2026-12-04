@@ -22,6 +22,7 @@ import ru.dcampfire.api.apis.BonfireApi
 import ru.dcampfire.api.apis.MediaApi
 import ru.dcampfire.api.apis.MembershipApi
 import ru.dcampfire.api.apis.MessageApi
+import ru.dcampfire.api.apis.ModerationApi
 import ru.dcampfire.api.apis.ProfileApi
 import ru.dcampfire.api.apis.ReferenceApi
 import ru.dcampfire.api.infrastructure.Serializer
@@ -91,6 +92,7 @@ class CampfireClient(baseUrl: String, token: () -> String?) {
     val bonfires: BonfireApi = retrofit.create(BonfireApi::class.java)
     val membership: MembershipApi = retrofit.create(MembershipApi::class.java)
     val messages: MessageApi = retrofit.create(MessageApi::class.java)
+    val moderation: ModerationApi = retrofit.create(ModerationApi::class.java)
     val albums: AlbumApi = retrofit.create(AlbumApi::class.java)
     private val media: MediaApi = retrofit.create(MediaApi::class.java)
 

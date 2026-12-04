@@ -44,6 +44,10 @@ internal class RealtimeUpdates(
     }
 
     private suspend fun applyEvent(event: ServerEvent) {
+        if (event.type == "moderation.updated") {
+            sync.refresh()
+            return
+        }
         val id = (event.data["bonfire_id"] as? JsonPrimitive)?.longOrNull ?: return
         when (event.type) {
             "message.created" -> event.data["message"]?.let { history.applyMessageEvent(id, it) }

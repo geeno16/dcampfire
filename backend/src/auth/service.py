@@ -32,6 +32,7 @@ from src.common.hashing import (
 from src.email_code.model import EmailCode
 from src.email_code.repository import EmailCodeRepository
 from src.mailer import sender
+from src.moderation.repository import suspended
 from src.user.model import User
 from src.user.repository import UserRepository
 from src.user.service import ProfileService
@@ -118,6 +119,8 @@ class AuthService:
             raise UnauthorizedError("INVALID_CREDENTIALS")
         if not user.email_verified:
             raise PermissionDeniedError("EMAIL_NOT_VERIFIED")
+        if await suspended(self.session, user.id):
+            raise PermissionDeniedError("ACCOUNT_SUSPENDED")
         return await self._auth_response(user)
 
     async def _find_user(self, email: str) -> User | None:

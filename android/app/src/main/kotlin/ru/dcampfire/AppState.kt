@@ -39,6 +39,7 @@ data class AppState(
     val albumPreview: String? = null,
     val exhaustedHistory: Set<Long> = emptySet(),
     val sentRevision: Int = 0,
+    val reporting: ReportSubject? = null,
 ) {
     val selected: BonfireDetail?
         get() = data.details[selectedId]

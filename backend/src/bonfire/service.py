@@ -127,6 +127,9 @@ class BonfireService:
 
     async def delete(self, user: User, bonfire_id: int) -> None:
         bonfire = await self.get_for_owner(user, bonfire_id)
+        await self.remove(bonfire)
+
+    async def remove(self, bonfire: Bonfire) -> None:
         member_ids = await self.member_ids(bonfire.id)
         await self.bonfires.delete(bonfire.id)
         self.realtime.bonfire_removed(member_ids, bonfire.id, "deleted")
